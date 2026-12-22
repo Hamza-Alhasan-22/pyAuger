@@ -5,15 +5,15 @@ from auger import AugerCalculator, utilities
 from auger.cpp.prepare_pair_generation_input import prepare as prepare_pair_generation_input
 
 
-# Exact-kpoint C++ workflow, step 1:
+# Nscf-kpoints C++ workflow, step 1:
 # parse SCF data -> generate exact-kpoint CSVs with C++ -> create NSCF input folders.
 # After this script finishes, run VASP inside every generated NSCF folder.
 
 
 # Inputs:
 # Paths
-VASP_FOLDER = "../../test-files/InAs/exact-kpoint-scf-3"
-RESULTS_DIR = "../../test-files/InAs/results/cpp_exact_kpoint"
+VASP_FOLDER = "../../test-files/InAs/nscf-kpoints-scf-3"
+RESULTS_DIR = "../../tutorial-output/cpp_nscf_kpoints"
 CPP_DIR = "../../auger/cpp"
 NSCF_DIR = RESULTS_DIR + "/eeh_NSCF"
 
@@ -29,7 +29,7 @@ LAST_VB_INDEX = 8
 FORCE_GAP = 0.4
 NUM_PAIRS_TO_KEEP = "all"
 NKPOINTS_PER_NSCF = 20000
-IS_EXPANDED_FROM_IRREDUCIBLE = False
+IS_EXPANDED_FROM_IRREDUCIBLE = True  # the SCF grid is symmetry-reduced; set False if it was run with ISYM = -1
 
 
 if __name__ == "__main__":
@@ -64,11 +64,12 @@ if __name__ == "__main__":
         output=str(exact_input),
         task="exact_kpoints",
         auger_type=AUGER_TYPE,
-        approach="exact_kpoint",
+        approach="nscf_kpoints",
         CB_window=cb_window,
         VB_window=vb_window,
         num_to_keep=NUM_PAIRS_TO_KEEP,
         T=TEMPERATURE,
+        nd=DOPING,
         delta_n=EXCESS_CARRIER,
         poscar_path=VASP_FOLDER + "/POSCAR",
         is_expanded_from_irreducible=IS_EXPANDED_FROM_IRREDUCIBLE,

@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: "If you use pyAuger, please cite it as below."
+title: "pyAuger: A Python Package for First-Principles Calculation of Auger Recombination Coefficients in Semiconductors"
+type: software
+authors:
+  - family-names: AlHasan
+    given-names: Hamza
+    affiliation: "Thayer School of Engineering, Dartmouth College"
+  - family-names: Hautier
+    given-names: Geoffroy
+    affiliation: "Rice University; Thayer School of Engineering, Dartmouth College"
+version: 1.1.1
+license: MIT
+repository-code: "https://github.com/Hamza-Alhasan-22/pyAuger"

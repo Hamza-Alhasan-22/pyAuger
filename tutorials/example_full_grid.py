@@ -3,8 +3,8 @@ from auger import AugerCalculator, utilities
 # Inputs:
 
 # ── Paths ──────────────────────────────────────────────────────────────────
-VASP_FOLDER       = "../test-files/InAs/nearest-kpoint-scf-3"
-RESULTS_DIR       = "../test-files/InAs/results/nearest_kpoint"
+VASP_FOLDER       = "../test-files/InAs/full-grid-scf-3"
+RESULTS_DIR       = "../tutorial-output/full_grid_example"
 
 # ── Physical parameters ────────────────────────────────────────────────────
 AUGER_TYPE        = "eeh"          # Auger process type: "eeh" or "ehh"
@@ -48,7 +48,7 @@ if __name__ == "__main__":
         CB_window=CB_auto, 
         VB_window=VB_auto, 
         auger_type=AUGER_TYPE,
-        approach="nearest_kpoint",
+        approach="full_grid",
         num_top_pairs=NUM_PAIRS_TO_KEEP,
     )
     

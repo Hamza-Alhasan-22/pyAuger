@@ -3,13 +3,16 @@ from auger import AugerCalculator, utilities
 
 
 # Step 2 runs after VASP has completed in every NSCF folder from step 1.
-# It builds exact-kpoint pairs, computes matrix elements, and calculates rates.
+# It builds nscf-kpoints pairs, computes matrix elements, and calculates rates.
 
 
 # Inputs:
 # ── Paths ────────────────────────────────────────────────────────────────
-RESULTS_DIR         = "../test-files/InAs/results/exact-kpoint"
-NSCF_DIR            = RESULTS_DIR + "/eeh_NSCF"
+RESULTS_DIR         = "../tutorial-output/nscf_kpoints_example"   # written by step 1
+# NSCF folders with finished VASP runs. The default is the example shipped with
+# pyAuger, so this script runs without VASP. For your own calculation use:
+# NSCF_DIR = RESULTS_DIR + "/eeh_NSCF"
+NSCF_DIR            = "../test-files/InAs/results/nscf_kpoints/eeh_NSCF"
 
 # ── Physical parameters ─────────────────────────────────────────────────
 AUGER_TYPE          = "eeh"        # "eeh" or "ehh"
@@ -53,7 +56,7 @@ if __name__ == "__main__":
         CB_window=CB_auto,
         VB_window=VB_auto,
         auger_type=AUGER_TYPE,
-        approach="exact_kpoint",
+        approach="nscf_kpoints",
         nscf_folders=[str(p) for p in nscf_folders],
         exact_kpoints_csv=[str(p) for p in exact_csvs],
         num_top_pairs=NUM_PAIRS_TO_KEEP,

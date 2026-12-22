@@ -2,14 +2,14 @@ from pathlib import Path
 from auger import AugerCalculator, utilities
 
 
-# Step 1 prepares the exact-kpoint NSCF folders.
+# Step 1 prepares the nscf-kpoints NSCF folders.
 # After this script finishes, run VASP inside each generated NSCF folder.
 
 
 # Inputs:
 # ── Paths ──────────────────────────────────────────────────────────────────
-VASP_FOLDER       = "../test-files/InAs/exact-kpoint-scf-3"
-RESULTS_DIR       = "../test-files/InAs/results/exact-kpoint"
+VASP_FOLDER       = "../test-files/InAs/nscf-kpoints-scf-3"
+RESULTS_DIR       = "../tutorial-output/nscf_kpoints_example"
 NSCF_DIR          = RESULTS_DIR + "/eeh_NSCF"
 
 # ── Physical parameters ────────────────────────────────────────────────────
