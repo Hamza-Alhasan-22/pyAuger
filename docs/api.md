@@ -1,6 +1,6 @@
 # API reference
 
-Generated from the docstrings by `tools/generate_api_docs.py`. Do not edit by hand.
+Generated from the docstrings by `tools/generate_api_docs.py`.
 
 ## `AugerCalculator`
 
