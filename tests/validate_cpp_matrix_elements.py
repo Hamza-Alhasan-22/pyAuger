@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -97,9 +98,16 @@ def main() -> None:
     cpp_jsonl = out_dir / f"{args.auger_type}_matrix_elements_cpp_1.jsonl"
     cpp_config = out_dir / f"{args.auger_type}_cpp_config.json"
 
+    # Work on a copy of the band data, so that nothing is written to --results_folder
+    work = out_dir / "band_data"
+    work.mkdir(exist_ok=True)
+    for pattern in ("band_info.txt", "Egrid_*.npy", "kgrid_*.npy", "kw_*.npy"):
+        for path in Path(args.results_folder).glob(pattern):
+            shutil.copy(path, work / path.name)
+
     calc = AugerCalculator(T=args.T, nd=args.nd)
     calc.assign_firstCB_and_lastVB(args.firstCB_index, args.lastVB_index)
-    calc.import_parsed_BS_data(args.results_folder)
+    calc.import_parsed_BS_data(str(work))
     calc.read_auger_pairs(args.pairs_csv)
 
     print("\nRunning Python matrix elements...")
@@ -114,7 +122,7 @@ def main() -> None:
 
     print("\nPreparing C++ binary input...")
     prepare_cpp_input.prepare(
-        results_folder=args.results_folder,
+        results_folder=str(work),
         wavecar_files=args.wavecar_files,
         pairs_csv=args.pairs_csv,
         auger_type=args.auger_type,

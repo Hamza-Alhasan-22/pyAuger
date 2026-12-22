@@ -86,9 +86,9 @@ def fake_parsed_data(tmp_path):
 
     Band layout (VBM = 0, CBM = 1.0):
       - Bands 0-6: deep VB, well below -0.5 eV → outside any test window
-      - Band 7:    VBM band, energies in [-0.05, 0.0] (only a few states
+      - Band 7:    VBM band, energies in [-0.4, 0.0] (16 of the 64 states
                    within 0.1 eV of VBM)
-      - Band 8:    CBM band, energies in [1.0, 1.05]
+      - Band 8:    CBM band, energies in [1.0, 1.4]
       - Bands 9-15: deep CB, above 1.5 eV → outside any test window
     """
     nbands, nkpts = 16, 64
@@ -99,11 +99,11 @@ def fake_parsed_data(tmp_path):
     for b in range(7):
         energies[b] = -3.0 + b * 0.3  # flat, between -3.0 and -1.2
 
-    # VBM band — small dispersion near 0
-    energies[7] = np.linspace(-0.05, 0.0, nkpts)
+    # VBM band — only the top quarter lies within 0.1 eV of the VBM
+    energies[7] = np.linspace(-0.4, 0.0, nkpts)
 
-    # CBM band — small dispersion near 1.0
-    energies[8] = np.linspace(1.0, 1.05, nkpts)
+    # CBM band — only the bottom quarter lies within 0.1 eV of the CBM
+    energies[8] = np.linspace(1.0, 1.4, nkpts)
 
     # Deep CB bands — far from CBM
     for b in range(9, 16):

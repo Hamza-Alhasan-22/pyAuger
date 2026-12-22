@@ -21,9 +21,9 @@ from auger import utilities as ut
 
 
 # ======================================================================
-# Full nearest-kpoint pipeline (no WAVECAR)
+# Full full-grid pipeline (no WAVECAR)
 # ======================================================================
-class TestNearestKpointPipeline:
+class TestFullGridPipeline:
     """End-to-end test: import → carriers → pairs → (mock ME) → rates."""
 
     @pytest.fixture
@@ -36,7 +36,7 @@ class TestNearestKpointPipeline:
         calc.create_auger_pairs(
             CB_window=0.1, VB_window=0.1,
             auger_type="eeh",
-            approach="nearest_kpoint",
+            approach="full_grid",
             search_mode="Brute_Force",
         )
         return calc
@@ -88,7 +88,7 @@ class TestEhhPipeline:
         gen = calc.create_auger_pairs(
             CB_window=0.1, VB_window=0.1,
             auger_type="ehh",
-            approach="nearest_kpoint",
+            approach="full_grid",
             search_mode="Brute_Force",
         )
         assert len(gen.pairs) > 0
@@ -110,7 +110,7 @@ class TestSearchModeConsistency:
         gen_bf = calc_bf.create_auger_pairs(
             CB_window=0.1, VB_window=0.1,
             auger_type="eeh",
-            approach="nearest_kpoint",
+            approach="full_grid",
             search_mode="Brute_Force",
         )
 
@@ -122,7 +122,7 @@ class TestSearchModeConsistency:
         gen_mh = calc_mh.create_auger_pairs(
             CB_window=0.1, VB_window=0.1,
             auger_type="eeh",
-            approach="nearest_kpoint",
+            approach="full_grid",
             search_mode="Max_Heap",
             num_top_pairs="all",
         )
@@ -152,7 +152,7 @@ class TestContinuationWorkflow:
         gen1 = calc.create_auger_pairs(
             CB_window=0.1, VB_window=0.1,
             auger_type="eeh",
-            approach="nearest_kpoint",
+            approach="full_grid",
             search_mode="Brute_Force",
         )
         n1 = len(gen1.pairs)
@@ -176,7 +176,7 @@ class TestContinuationWorkflow:
         gen2 = calc2.create_auger_pairs(
             CB_window=0.1, VB_window=0.1,
             auger_type="eeh",
-            approach="nearest_kpoint",
+            approach="full_grid",
             search_mode="Brute_Force",
             continue_from_files=csv_files,
         )
@@ -194,7 +194,7 @@ class TestContinuationWorkflow:
         gen1 = calc.create_auger_pairs(
             CB_window=0.1, VB_window=0.1,
             auger_type="eeh",
-            approach="nearest_kpoint",
+            approach="full_grid",
             search_mode="Max_Heap",
             num_top_pairs=2,
         )
@@ -215,7 +215,7 @@ class TestContinuationWorkflow:
         gen2 = calc2.create_auger_pairs(
             CB_window=0.1, VB_window=0.1,
             auger_type="eeh",
-            approach="nearest_kpoint",
+            approach="full_grid",
             search_mode="Max_Heap",
             num_top_pairs=4,
             continue_from_files=csv_files,
@@ -239,13 +239,13 @@ class TestMultipleTypes:
         gen_eeh = calc.create_auger_pairs(
             CB_window=0.1, VB_window=0.1,
             auger_type="eeh",
-            approach="nearest_kpoint",
+            approach="full_grid",
             search_mode="Brute_Force",
         )
         gen_ehh = calc.create_auger_pairs(
             CB_window=0.1, VB_window=0.1,
             auger_type="ehh",
-            approach="nearest_kpoint",
+            approach="full_grid",
             search_mode="Brute_Force",
         )
 
@@ -276,7 +276,7 @@ class TestAugerRateSensitivity:
         calc.create_auger_pairs(
             CB_window=0.1, VB_window=0.1,
             auger_type="eeh",
-            approach="nearest_kpoint",
+            approach="full_grid",
             search_mode="Brute_Force",
         )
         # Inject fake matrix elements
@@ -323,7 +323,7 @@ class TestCompletedPairsCSV:
         calc.create_auger_pairs(
             CB_window=0.1, VB_window=0.1,
             auger_type="eeh",
-            approach="nearest_kpoint",
+            approach="full_grid",
             search_mode="Brute_Force",
         )
         me_list = [{"pair_id": p["pair_id"], "|M|^2": 0.5}

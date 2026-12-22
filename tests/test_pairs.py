@@ -2,7 +2,7 @@
 Tests for auger.pairs — Pair data class and PairGenerator.
 
 Exercises Pair construction (tuple and dict), serialisation round-trips,
-PairGenerator energy-state initialisation, nearest_kpoint resolution,
+PairGenerator energy-state initialisation, full_grid resolution,
 brute-force and max-heap search, and CSV write/chunking logic.
 """
 
@@ -169,7 +169,7 @@ class TestPairGeneratorInit:
         calc = loaded_calculator
         calc.calculate_carrier_concentrations(delta_n=1e17)
         gen = PairGenerator("eeh", (
-            calc, 0.3, 0.3, "nearest_kpoint", "Brute_Force",
+            calc, 0.3, 0.3, "full_grid", "Brute_Force",
             -1, "", None, False,
         ))
         assert len(gen.E1_energies) > 0
@@ -182,7 +182,7 @@ class TestPairGeneratorInit:
         calc = loaded_calculator
         calc.calculate_carrier_concentrations(delta_n=1e17)
         gen = PairGenerator("ehh", (
-            calc, 0.3, 0.3, "nearest_kpoint", "Brute_Force",
+            calc, 0.3, 0.3, "full_grid", "Brute_Force",
             -1, "", None, False,
         ))
         assert len(gen.E1_energies) > 0
@@ -195,7 +195,7 @@ class TestPairGeneratorInit:
         calc = loaded_calculator
         calc.calculate_carrier_concentrations(delta_n=1e17)
         gen = PairGenerator("eeh", (
-            calc, 0.3, 0.3, "nearest_kpoint", "Max_Heap",
+            calc, 0.3, 0.3, "full_grid", "Max_Heap",
             -1, "", None, False,
         ))
         if len(gen.E1_energies) > 1:
@@ -204,7 +204,7 @@ class TestPairGeneratorInit:
 
 
 # ======================================================================
-# PairGenerator — nearest_kpoint resolution
+# PairGenerator — full_grid resolution
 # ======================================================================
 class TestNearestKpoint:
 
@@ -213,7 +213,7 @@ class TestNearestKpoint:
         calc = loaded_calculator
         calc.calculate_carrier_concentrations(delta_n=1e17)
         return PairGenerator("eeh", (
-            calc, 0.3, 0.3, "nearest_kpoint", "Brute_Force",
+            calc, 0.3, 0.3, "full_grid", "Brute_Force",
             -1, "", None, False,
         ))
 
@@ -249,7 +249,7 @@ class TestBruteForcePairs:
         gen = calc.create_auger_pairs(
             CB_window=0.1, VB_window=0.1,
             auger_type="eeh",
-            approach="nearest_kpoint",
+            approach="full_grid",
             search_mode="Brute_Force",
             num_top_pairs="all",
         )
@@ -262,7 +262,7 @@ class TestBruteForcePairs:
         gen = calc.create_auger_pairs(
             CB_window=0.1, VB_window=0.1,
             auger_type="eeh",
-            approach="nearest_kpoint",
+            approach="full_grid",
             search_mode="Brute_Force",
         )
         for pair in gen.pairs:
@@ -274,7 +274,7 @@ class TestBruteForcePairs:
         gen = calc.create_auger_pairs(
             CB_window=0.1, VB_window=0.1,
             auger_type="ehh",
-            approach="nearest_kpoint",
+            approach="full_grid",
             search_mode="Brute_Force",
         )
         assert len(gen.pairs) > 0
@@ -292,7 +292,7 @@ class TestMaxHeapPairs:
         gen = calc.create_auger_pairs(
             CB_window=0.1, VB_window=0.1,
             auger_type="eeh",
-            approach="nearest_kpoint",
+            approach="full_grid",
             search_mode="Max_Heap",
             num_top_pairs=10,
         )
@@ -305,7 +305,7 @@ class TestMaxHeapPairs:
         gen = calc.create_auger_pairs(
             CB_window=0.1, VB_window=0.1,
             auger_type="eeh",
-            approach="nearest_kpoint",
+            approach="full_grid",
             search_mode="Max_Heap",
             num_top_pairs=10,
         )
@@ -318,7 +318,7 @@ class TestMaxHeapPairs:
         gen = calc.create_auger_pairs(
             CB_window=0.1, VB_window=0.1,
             auger_type="ehh",
-            approach="nearest_kpoint",
+            approach="full_grid",
             search_mode="Max_Heap",
             num_top_pairs=10,
         )
@@ -337,7 +337,7 @@ class TestPairsCSVWriteRead:
         gen = calc.create_auger_pairs(
             CB_window=0.1, VB_window=0.1,
             auger_type="eeh",
-            approach="nearest_kpoint",
+            approach="full_grid",
             search_mode="Brute_Force",
         )
         # Pairs CSV should have been written
@@ -358,7 +358,7 @@ class TestPairsCSVWriteRead:
         gen = calc.create_auger_pairs(
             CB_window=0.1, VB_window=0.1,
             auger_type="eeh",
-            approach="nearest_kpoint",
+            approach="full_grid",
             search_mode="Brute_Force",
         )
         n_before = len(gen.pairs)
@@ -369,15 +369,15 @@ class TestPairsCSVWriteRead:
 
 
 # ======================================================================
-# PairGenerator — exact_kpoint helpers
+# PairGenerator — nscf_kpoints helpers
 # ======================================================================
 class TestExactKpoint:
 
-    def test_exact_kpoint_folds(self, loaded_calculator):
+    def test_nscf_kpoints_folds(self, loaded_calculator):
         calc = loaded_calculator
         calc.calculate_carrier_concentrations(delta_n=1e17)
         gen = PairGenerator("eeh", (
-            calc, 0.3, 0.3, "exact_kpoint", "Brute_Force",
+            calc, 0.3, 0.3, "nscf_kpoints", "Brute_Force",
             -1, "", None, False,
         ))
         rl = calc.reciprocal_lattice

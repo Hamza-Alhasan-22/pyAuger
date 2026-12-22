@@ -1,14 +1,13 @@
 """
 Tests for auger.matrix_elements — MatrixElements class and worker functions.
 
-Since the full calculation requires real WAVECAR files (via pyvaspwfc),
-these tests focus on:
+These tests focus on:
   - Debye screening computation
   - Worker-level helper functions (_get_Gvec, _get_Cg, _get_coeff_dict caching)
   - JSONL I/O
   - Validation logic (missing WAVECAR, invalid wc_index)
 
-Integration tests with actual WAVECARs are beyond the scope of unit tests.
+The values of the matrix elements are tested in test_physics.py.
 """
 
 import json
