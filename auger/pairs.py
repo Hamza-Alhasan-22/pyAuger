@@ -5,8 +5,8 @@ Identifies all four-particle transition channels (E1, E2, E3, E4) for both
 eeh (electron-electron-hole) and ehh (electron-hole-hole) Auger processes,
 using one of two momentum-conservation approaches:
 
-  * ``nearest_kpoint``  — map to closest SCF k-point
-  * ``exact_kpoint``    — use NSCF-computed off-grid k-point
+  * ``full_grid``  — map to closest SCF k-point
+  * ``nscf_kpoints``    — take the 4th state from NSCF runs at the required k-points
 
 Two search algorithms are available:
 
@@ -212,20 +212,36 @@ class PairGenerator:
              self.approach, self.search_mode,
              self.num_top_pairs, table_name_suffix, poscar_path,
              is_Expand, is_initialize, vasp_folder_to_expand) = values
+            self.approach = ut.current_approach_name(self.approach)
             self.table_name_suffix = f"_{table_name_suffix}" if table_name_suffix else ""
             if is_Expand:
                 if poscar_path is None:
                     raise ValueError("poscar_path is required for k-point expansion.")
                 self._expand_irr_kpoints(poscar_path, vasp_folder_to_expand)
 
-            # exact_kpoint + no expansion = post-NSCF pair building from CSV,
+            # nscf_kpoints + no expansion = post-NSCF pair building from CSV,
             # which reads all data from the CSV directly — no energy-state
-            # initialisation needed.  All other cases (nearest_kpoint, or
-            # exact_kpoint with expansion for the k-point list step) require it.
-            if is_initialize or not (self.approach == "exact_kpoint" and not is_Expand):
+            # initialisation needed.  All other cases (full_grid, or
+            # nscf_kpoints with expansion for the k-point list step) require it.
+            if is_initialize or not (self.approach == "nscf_kpoints" and not is_Expand):
+                if not is_Expand:
+                    self._warn_if_symmetry_reduced()
                 self._initialise_energy_states()
         else:
             self.table_name_suffix = ""
+
+    def _warn_if_symmetry_reduced(self):
+        """Warn when the k-grid does not cover the full Brillouin zone."""
+        weights = np.asarray(self.auger_instance.kpoints_weights, dtype=float)
+        if np.allclose(weights, weights[0], rtol=1e-3):
+            return
+        print("\n  ⚠  WARNING: the k-point weights are not uniform, so this grid looks")
+        print("     symmetry-reduced, but the full Brillouin zone is needed here.")
+        if self.approach == "full_grid":
+            print("     Run the SCF with ISYM = -1, or use approach='nscf_kpoints'.")
+        else:
+            print("     Set is_expanded_from_irreducible=True to expand it by symmetry.")
+        print("     Continuing, but the Auger coefficient will not be reliable.\n")
 
     # ------------------------------------------------------------------
     # Energy-state initialisation
@@ -804,7 +820,7 @@ class PairGenerator:
         skip_partial_pair_ids: Optional[set] = None,
     ) -> List[dict]:
         """
-        Build the list of off-grid k-points needed for the ``exact_kpoint``
+        Build the list of k-points needed for the ``nscf_kpoints``
         approach.  Writes partial pair info so the NSCF results can later be
         matched back.
 
@@ -1009,18 +1025,18 @@ class PairGenerator:
 
         if is_eeh:
             # e1, e3 are state dicts; e4_or_result is the E4 state dict;
-            # e2_or_result is the resolution dict (nearest_kpoint)
+            # e2_or_result is the resolution dict (full_grid)
             E1, E1_idx, k1, k1_idx, kw1, P1 = _unpack_state(e1, ai)
             E3, E3_idx, k3, k3_idx, kw3, P3 = _unpack_state(e3, ai)
             E4, E4_idx, k4, k4_idx, kw4, P4 = _unpack_state(e4_or_result, ai)
 
-            if self.approach == "nearest_kpoint":
+            if self.approach == "full_grid":
                 r = e2_or_result
                 E2, E2_idx = r["Ex"], r["Ex_index"]
                 k2, k2_idx, kw2 = r["nearest_kx"], r["nearest_kx_index"], r["nearest_kwx"]
                 P2 = r["Px"]
                 k2_mapped = r["kx_target_cart_mapped"]
-            elif self.approach == "exact_kpoint":
+            elif self.approach == "nscf_kpoints":
                 ee = exact_entry
                 E2, E2_idx = ee["E2"], ee["E2_index"]
                 k2 = np.array(ee["k2_target_cart"])
@@ -1039,9 +1055,9 @@ class PairGenerator:
                          E1_idx, E2_idx, E3_idx, E4_idx,
                          k1_idx, k2_idx, k3_idx, k4_idx,
                          prob, self.auger_type))
-            if self.approach in ("nearest_kpoint", "exact_kpoint"):
+            if self.approach in ("full_grid", "nscf_kpoints"):
                 pair.set_mapped_kpoints(None, k2_mapped, None, None)
-            if self.approach == "exact_kpoint" and exact_entry:
+            if self.approach == "nscf_kpoints" and exact_entry:
                 pair.k1_wc_index = int(exact_entry["k1_wc_index"])
                 pair.k2_wc_index = int(exact_entry["k2_wc_index"])
                 pair.k3_wc_index = int(exact_entry["k3_wc_index"])
@@ -1056,13 +1072,13 @@ class PairGenerator:
             E2, E2_idx, k2, k2_idx, kw2, P2 = _unpack_state(e2_or_result, ai)
             E3, E3_idx, k3, k3_idx, kw3, P3 = _unpack_state(e3, ai)
 
-            if self.approach == "nearest_kpoint":
+            if self.approach == "full_grid":
                 r = e4_or_result
                 E4, E4_idx = r["Ex"], r["Ex_index"]
                 k4, k4_idx, kw4 = r["nearest_kx"], r["nearest_kx_index"], r["nearest_kwx"]
                 P4 = r["Px"]
                 k4_mapped = r["kx_target_cart_mapped"]
-            elif self.approach == "exact_kpoint":
+            elif self.approach == "nscf_kpoints":
                 ee = exact_entry
                 E4, E4_idx = ee["E4"], ee["E4_index"]
                 k4 = np.array(ee["k4_target_cart"])
@@ -1081,9 +1097,9 @@ class PairGenerator:
                          E1_idx, E2_idx, E3_idx, E4_idx,
                          k1_idx, k2_idx, k3_idx, k4_idx,
                          prob, self.auger_type))
-            if self.approach in ("nearest_kpoint", "exact_kpoint"):
+            if self.approach in ("full_grid", "nscf_kpoints"):
                 pair.set_mapped_kpoints(None, None, None, k4_mapped)
-            if self.approach == "exact_kpoint" and exact_entry:
+            if self.approach == "nscf_kpoints" and exact_entry:
                 pair.k1_wc_index = int(exact_entry["k1_wc_index"])
                 pair.k2_wc_index = int(exact_entry["k2_wc_index"])
                 pair.k3_wc_index = int(exact_entry["k3_wc_index"])
@@ -1105,7 +1121,7 @@ class PairGenerator:
     ):
         """
         Enumerate **all** triple combinations and resolve the fourth state
-        using the ``nearest_kpoint`` approach.
+        using the ``full_grid`` approach.
         """
         partial_ids = partial_ids or {}
         existing_pair_ids = existing_pair_ids or set()
@@ -1148,9 +1164,9 @@ class PairGenerator:
                 k_diff = e3["k"] - e1["k"] + e2["k"]
 
             exact_entry = None
-            if self.approach == "nearest_kpoint":
+            if self.approach == "full_grid":
                 resolved = self.nearest_kpoint(k_diff, E_diff, rl)
-            elif self.approach == "exact_kpoint":
+            elif self.approach == "nscf_kpoints":
                 if is_eeh:
                     ppid = f"{e1['band_index']}-X-{e3['band_index']}-{e4['band_index']}-{e1['k_index']}-X-{e3['k_index']}-{e4['k_index']}"
                 else:
@@ -1233,11 +1249,11 @@ class PairGenerator:
             else:
                 E_diff = c["energy"] - a["energy"] + b["energy"]
                 k_diff = c["k"] - a["k"] + b["k"]
-            if self.approach == "nearest_kpoint":
+            if self.approach == "full_grid":
                 res = self.nearest_kpoint(k_diff, E_diff, rl)
                 Px = res["Px"]
             else:
-                raise ValueError("Max_Heap only supports nearest_kpoint")
+                raise ValueError("Max_Heap only supports full_grid")
             prob = a["P"] * b["P"] * c["P"] * Px
             heapq.heappush(heap, (-prob, i, j, k, res))
 
@@ -1332,14 +1348,14 @@ class PairGenerator:
         multiplier : int
             Expansion factor for Max_Heap (higher → more candidates explored).
         nscf_folders : str or list[str]
-            Required for ``exact_kpoint`` approach.
+            Required for ``nscf_kpoints`` approach.
         continue_from_files : str or list[str]
             CSV file(s) of previously-generated pairs. Supported for both
-            Brute_Force and Max_Heap, and for nearest_kpoint and exact_kpoint.
+            Brute_Force and Max_Heap, and for full_grid and nscf_kpoints.
         exact_kpoints_csv : str or None
             Explicit path to the ``exact_kpoints_<type>_<XX>.csv`` file.
             If *None*, the path is auto-discovered from ``results_folder``.
-            Only used when *approach* = ``exact_kpoint``.
+            Only used when *approach* = ``nscf_kpoints``.
         """
         if isinstance(continue_from_files, str):
             continue_from_files = [continue_from_files]
@@ -1361,8 +1377,8 @@ class PairGenerator:
             nscf_folders = [f if f.endswith("/") else f + "/" for f in nscf_folders_]
             
 
-        # ---- exact_kpoint: read CSV + NSCF, build pairs directly ----
-        if self.approach == "exact_kpoint":
+        # ---- nscf_kpoints: read CSV + NSCF, build pairs directly ----
+        if self.approach == "nscf_kpoints":
             self._prepare_exact_kpoint_data(nscf_folders, exact_kpoints_csv)
             self._build_exact_kpoint_pairs(existing_pair_ids=existing_pair_ids)
             print(f"\n  Pair creation complete: {len(self.pairs):,} pairs")
@@ -1379,7 +1395,7 @@ class PairGenerator:
         print(f"\n  Pair creation complete: {len(self.pairs):,} pairs")
 
     # ------------------------------------------------------------------
-    # exact-kpoint data-loading helper
+    # nscf-kpoints data-loading helper
     # ------------------------------------------------------------------
     @staticmethod
     def _find_closest_band_at_kpoint(energy, data, kpt_idx, band_range=None):
@@ -1448,6 +1464,8 @@ class PairGenerator:
             folder_data[key]    = data - ai.E_Fermi
             folder_weights[key] = weights
 
+        self._warn_if_nscf_differs_from_scf(exact_kpoints, folder_data)
+
         self.exact_kpoints_dict: dict = {}
 
         for item in exact_kpoints:
@@ -1474,6 +1492,24 @@ class PairGenerator:
                 item["k4_weight"] = float(weights_wc[target_nscf])
 
             self.exact_kpoints_dict[item["partial_pair_id"]] = item
+    def _warn_if_nscf_differs_from_scf(self, exact_kpoints, folder_data, tolerance=0.01):
+        """Compare NSCF and SCF eigenvalues (eV) of the states found in both runs."""
+        numbers = (1, 3, 4) if self.auger_type == "eeh" else (1, 2, 3)
+        checked = set()
+        largest = 0.0
+        for item in exact_kpoints:
+            for i in numbers:
+                state = (int(item[f"E{i}_index"]), int(item[f"k{i}_wc_index"]),
+                         int(item[f"k{i}_nscf_index"]))
+                if state in checked:
+                    continue
+                checked.add(state)
+                band, folder, k_index = state
+                largest = max(largest, abs(folder_data[folder][band][k_index] - float(item[f"E{i}"])))
+        if largest > tolerance:
+            print(f"\n  ⚠  WARNING: NSCF and SCF eigenvalues of the same states differ by up to {largest:.3f} eV.")
+            print("     Check that both runs use the same POTCAR, functional, ENCUT and CHGCAR.\n")
+
     # ------------------------------------------------------------------
     # Build pairs directly from exact-kpoint CSV rows
     # ------------------------------------------------------------------

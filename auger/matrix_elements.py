@@ -79,6 +79,68 @@ def _get_coeff_dict(ikpt: int, iband: int, wc_idx: int = 0) -> dict:
     return _Dict_cache[key]
 
 
+def wavecar_k_vectors(pair: dict, wavecars: Sequence, true_Bcell: np.ndarray, auger_type: str):
+    """
+    Return the four k-points as stored in the WAVECAR, and the umklapp vector.
+
+    The plane-wave coefficients of a state belong to the k-point written in the
+    WAVECAR, which is folded into the first Brillouin zone. The momentum-conserving
+    fourth k-point can lie outside the zone, so the four stored k-points satisfy
+
+        eeh:  k1 + k3 - k2 - k4 = Delta
+        ehh:  k2 + k3 - k1 - k4 = Delta
+
+    where Delta is a reciprocal-lattice vector (zero when nothing was folded).
+    The second overlap integral is then evaluated at ``G_prime - G`` with
+    ``G_prime = -Delta``.
+
+    Parameters
+    ----------
+    pair : dict
+        Auger pair with ``k#``, ``k#_index`` and, for NSCF folders, the 1-based
+        ``k#_wc_index``.
+    wavecars : sequence of vaspwfc
+        Open WAVECAR readers, in ``k#_wc_index`` order.
+    true_Bcell : (3, 3) array
+        Reciprocal lattice (rows, 1/Angstrom, including 2*pi).
+    auger_type : {'eeh', 'ehh'}
+
+    Returns
+    -------
+    k_cart : list of 4 arrays
+        Cartesian k-points (1/Angstrom) as stored in the WAVECAR.
+    G_prime : (3,) int array
+
+    Raises
+    ------
+    ValueError
+        If a k-point of the pair is not the one stored at that WAVECAR index,
+        for example because the WAVECAR comes from an older run.
+    """
+    k_frac = []
+    for i in range(1, 5):
+        wc_index = pair.get(f"k{i}_wc_index")
+        wavecar = wavecars[0 if wc_index is None else int(wc_index) - 1]
+        stored = np.asarray(wavecar._kvecs[int(pair[f"k{i}_index"])], dtype=float)
+        listed = np.asarray(ut.to_fractional_coordinate(pair[f"k{i}"], true_Bcell), dtype=float)
+        shift = listed - stored
+        if not np.allclose(shift, np.rint(shift), rtol=0, atol=1e-4):
+            raise ValueError(
+                f"k{i} = {np.round(listed, 5).tolist()} of this pair does not match the "
+                f"WAVECAR k-point {np.round(stored, 5).tolist()} at the same index. "
+                "Check that the WAVECAR belongs to the current KPOINTS file."
+            )
+        k_frac.append(stored)
+
+    k1, k2, k3, k4 = k_frac
+    if auger_type == "eeh":
+        delta = k1 + k3 - k2 - k4
+    else:
+        delta = k2 + k3 - k1 - k4
+    G_prime = -np.rint(delta).astype(int)
+    return [np.dot(k, true_Bcell) for k in k_frac], G_prime
+
+
 def _screened_W(
     q_vec: np.ndarray,
     dielectric_mode: str,
@@ -98,6 +160,58 @@ def _screened_W(
     return ut.W(q_mag, eps_q, inv_debye)
 
 
+def _overlap_table(Ga: np.ndarray, Ca: np.ndarray, Gb: np.ndarray, Cb: np.ndarray):
+    """
+    All nonzero overlaps I_ab(G) = sum_G1 conj(c_a(G1)) c_b(G1 - G).
+
+    I_ab is nonzero only for G = G1 - G2 with G1 in Ga and G2 in Gb, so the
+    table is built from all plane-wave pairs. It also covers G-vectors that
+    are in none of the four G-vector sets of the pair.
+
+    Returns
+    -------
+    (lower, shape, values, present)
+        ``values`` and ``present`` are arrays of the given shape, indexed by
+        G - lower. ``present`` marks the G-vectors that occur as a difference.
+    """
+    lower = Ga.min(axis=0) - Gb.max(axis=0)
+    shape = tuple(int(n) for n in Ga.max(axis=0) - Gb.min(axis=0) - lower + 1)
+    values = np.zeros(shape, dtype=complex)
+    present = np.zeros(shape, dtype=bool)
+    conj_Ca = np.conj(Ca)
+    # One plane wave of b at a time: the differences Ga - g_b are all distinct.
+    for g_b, c_b in zip(Gb, Cb):
+        index = tuple((Ga - g_b - lower).T)
+        values[index] += conj_Ca * c_b
+        present[index] = True
+    return lower, shape, values, present
+
+
+def _coulomb_sum(first, second, G_prime, k_a, k_b, true_Bcell, screen):
+    """
+    Sum of I_first(G) * I_second(G' - G) * W(k_a - k_b + G) over all G where
+    both overlaps are nonzero. Also returns the G = 0 term.
+    """
+    lower1, shape1, values1, present1 = first
+    lower2, shape2, values2, present2 = second
+    G = np.argwhere(present1) + lower1
+    H = G_prime - G
+    inside = np.all((H >= lower2) & (H < lower2 + np.array(shape2)), axis=1)
+    G, H = G[inside], H[inside]
+    keep = present2[tuple((H - lower2).T)]
+    G, H = G[keep], H[keep]
+    I1 = values1[tuple((G - lower1).T)]
+    I2 = values2[tuple((H - lower2).T)]
+    total = 0.0 + 0.0j
+    G0_term = 0.0 + 0.0j
+    for g, a, b in zip(G, I1, I2):
+        term = a * b * screen(k_a - k_b + np.dot(g, true_Bcell))
+        total += term
+        if not g.any():
+            G0_term = term
+    return total, G0_term
+
+
 # ======================================================================
 # Worker function  (top-level so it can be pickled)
 # ======================================================================
@@ -115,30 +229,23 @@ def _calc_matrix_element(args) -> dict:
         pid = pair_dict["pair_id"]
         # Determine per-k WAVECAR indices (0-based for _wfcs list)
         if pair_dict.get("k1_wc_index") is not None:
-            # Exact-kpoint path: k#_wc_index is 1-based → convert to 0-based
+            # Nscf-kpoints path: k#_wc_index is 1-based → convert to 0-based
             wc_k1 = int(pair_dict["k1_wc_index"]) - 1
             wc_k2 = int(pair_dict["k2_wc_index"]) - 1
             wc_k3 = int(pair_dict["k3_wc_index"]) - 1
             wc_k4 = int(pair_dict["k4_wc_index"]) - 1
         else:
-            # Non-exact pairs (nearest-kpoint): all k-points come from first WAVECAR
+            # Non-exact pairs (full-grid): all k-points come from first WAVECAR
             wc_k1 = wc_k2 = wc_k3 = wc_k4 = 0
         for _lbl, _wi in (("k1", wc_k1), ("k2", wc_k2), ("k3", wc_k3), ("k4", wc_k4)):
             if _wi >= len(_wfcs):
                 return {"pair_id": pid,
                         "error": f"{_lbl}_wc_index={_wi+1} >= {len(_wfcs)} WAVECAR files"}
 
-        k1 = np.asarray(pair_dict["k1"])
-        k2 = np.asarray(pair_dict["k2"])
-        k3 = np.asarray(pair_dict["k3"])
-        k4 = np.asarray(pair_dict["k4"])
-
-        # Umklapp vector
-        kx_mapped = pair_dict.get("k2_mapped" if auger_type == "eeh" else "k4_mapped")
-        kx_mapped_frac = ut.to_fractional_coordinate(kx_mapped, true_Bcell)
-        kx_raw = k2 if auger_type == "eeh" else k4
-        kx_frac = ut.to_fractional_coordinate(kx_raw, true_Bcell)
-        G_prime = np.array([int(round(x)) for x in kx_frac - kx_mapped_frac])
+        # k-points as stored in the WAVECAR, and the umklapp vector between them
+        (k1, k2, k3, k4), G_prime = wavecar_k_vectors(
+            pair_dict, _wfcs, true_Bcell, auger_type
+        )
 
         k1_i = pair_dict["k1_index"]
         k2_i = pair_dict["k2_index"]
@@ -155,48 +262,27 @@ def _calc_matrix_element(args) -> dict:
         G3 = _get_Gvec(k3_i, wc_k3)
         G4 = _get_Gvec(k4_i, wc_k4)
 
-        common_G = np.unique(np.vstack((G1, G2, G3, G4)), axis=0)
+        C1 = _get_Cg(k1_i, E1_i, wc_k1)
+        C2 = _get_Cg(k2_i, E2_i, wc_k2)
+        C3 = _get_Cg(k3_i, E3_i, wc_k3)
+        C4 = _get_Cg(k4_i, E4_i, wc_k4)
 
-        d1 = _get_coeff_dict(k1_i, E1_i, wc_k1)
-        d2 = _get_coeff_dict(k2_i, E2_i, wc_k2)
-        d3 = _get_coeff_dict(k3_i, E3_i, wc_k3)
-        d4 = _get_coeff_dict(k4_i, E4_i, wc_k4)
+        def screen(q):
+            return _screened_W(q, dielectric_mode, dielectric_tensor, inv_debye, a_fit, b_fit, c_fit)
 
-        Md_sum = 0.0 + 0.0j
-        Mx_sum = 0.0 + 0.0j
-        Md_G0 = 0.0 + 0.0j
-        Mx_G0 = 0.0 + 0.0j
-
-        for G in common_G:
-            G_dot_B = np.dot(G, true_Bcell)
-            Gp_minus_G = G_prime - G
-
-            if auger_type == "eeh":
-                I_34 = ut.I_ab(G, G3, d3, d4)
-                I_12 = ut.I_ab(Gp_minus_G, G1, d1, d2)
-                I_32 = ut.I_ab(G, G3, d3, d2)
-                I_14 = ut.I_ab(Gp_minus_G, G1, d1, d4)
-                q_d = k3 - k4 + G_dot_B
-                q_x = k3 - k2 + G_dot_B
-            else:
-                I_34 = ut.I_ab(G, G2, d2, d1)   # I_21
-                I_12 = ut.I_ab(Gp_minus_G, G3, d3, d4)  # I_34
-                I_32 = ut.I_ab(G, G2, d2, d4)   # I_24
-                I_14 = ut.I_ab(Gp_minus_G, G3, d3, d1)  # I_31
-                q_d = k2 - k1 + G_dot_B
-                q_x = k2 - k4 + G_dot_B
-
-            Wd = _screened_W(q_d, dielectric_mode, dielectric_tensor, inv_debye, a_fit, b_fit, c_fit)
-            Wx = _screened_W(q_x, dielectric_mode, dielectric_tensor, inv_debye, a_fit, b_fit, c_fit)
-
-            md_term = I_34 * I_12 * Wd
-            mx_term = I_32 * I_14 * Wx
-            Md_sum += md_term
-            Mx_sum += mx_term
-
-            if G[0] == 0 and G[1] == 0 and G[2] == 0:
-                Md_G0 = md_term
-                Mx_G0 = mx_term
+        # Direct term:   sum_G I_34(G) I_12(G'-G) W(k3-k4+G)   (eeh)
+        #                sum_G I_21(G) I_34(G'-G) W(k2-k1+G)   (ehh)
+        # Exchange term: states 2 and 4 exchanged
+        if auger_type == "eeh":
+            Md_sum, Md_G0 = _coulomb_sum(_overlap_table(G3, C3, G4, C4), _overlap_table(G1, C1, G2, C2),
+                                         G_prime, k3, k4, true_Bcell, screen)
+            Mx_sum, Mx_G0 = _coulomb_sum(_overlap_table(G3, C3, G2, C2), _overlap_table(G1, C1, G4, C4),
+                                         G_prime, k3, k2, true_Bcell, screen)
+        else:
+            Md_sum, Md_G0 = _coulomb_sum(_overlap_table(G2, C2, G1, C1), _overlap_table(G3, C3, G4, C4),
+                                         G_prime, k2, k1, true_Bcell, screen)
+            Mx_sum, Mx_G0 = _coulomb_sum(_overlap_table(G2, C2, G4, C4), _overlap_table(G3, C3, G1, C1),
+                                         G_prime, k2, k4, true_Bcell, screen)
 
         prefactor = matrix_factor ** 2 / (V_m3 ** 2 * eV ** 2)
 
@@ -354,6 +440,14 @@ class MatrixElements:
             else 10**12,
         )
         output_files_resolved = {os.path.realpath(p) for p in output_files_existing}
+        not_continued = [p for p in output_files_existing if os.path.realpath(p)
+                         not in {os.path.realpath(cf) for cf in continue_from_files}]
+        if not_continued:
+            names = ", ".join(os.path.basename(p) for p in not_continued)
+            print(f"  Warning: {names} already exist(s) in {out_dir}. New matrix elements are "
+                  "added to the end of these files, so pairs that are already in them will "
+                  "appear twice. Pass the files as continue_from_files to skip the pairs "
+                  "already computed, or remove them to start again.")
 
         sorted_pairs = sorted(
             self.auger.auger_pairs_dicts[self.auger_type],
@@ -386,7 +480,7 @@ class MatrixElements:
 
         # ---- Validate WAVECAR configuration ----
         if sorted_pairs and sorted_pairs[0].get("k1_wc_index") is not None:
-            # Exact-kpoint path: k#_wc_index is 1-based; find highest folder index used
+            # Nscf-kpoints path: k#_wc_index is 1-based; find highest folder index used
             max_wc_1based = max(
                 (int(p.get(f"k{i}_wc_index", 1) or 1)
                  for p in sorted_pairs for i in range(1, 5)),

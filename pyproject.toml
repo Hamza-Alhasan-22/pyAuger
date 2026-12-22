@@ -4,8 +4,7 @@ testpaths = ["tests"]
 python_files = ["test_*.py"]
 addopts = ["-ra"]
 markers = [
-    "cpp: optional C++ comparison or validation tests requiring compiled C++ executables",
-    "heavy: optional tests requiring real VASP output files or WAVECAR data",
+    "cpp: tests of the compiled C++ programs, skipped when they are not built",
 ]
 
 [dependency-groups]

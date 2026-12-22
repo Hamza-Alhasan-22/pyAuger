@@ -30,6 +30,7 @@ from scipy.special import expit
 from .constants import (
     ALPHA_PENN,
     ANGSTROM,
+    APPROACH_ALIASES,
     CM_PER_ANGSTROM,
     EPSILON_0,
     HBAR,
@@ -170,6 +171,44 @@ def write_to_csv(
         pd.DataFrame(dict_array[start:end]).to_csv(
             f"{folder_to_save}{file_name}_{i + 1}.csv", index=False
         )
+
+
+def current_approach_name(approach: str) -> str:
+    """Translate an earlier name of a k-point approach to the current one."""
+    if approach in APPROACH_ALIASES:
+        print(f"  Note: approach '{approach}' is now called '{APPROACH_ALIASES[approach]}'.")
+        return APPROACH_ALIASES[approach]
+    return approach
+
+
+def warn_unsupported_settings(parameters: Dict) -> None:
+    """Warn about VASP settings that this version of pyAuger does not support."""
+    if int(parameters.get("ISPIN", 1) or 1) == 2:
+        print("  ⚠  ISPIN = 2: only the first spin channel is read. Spin-polarized")
+        print("     calculations are not supported in this version.")
+    if parameters.get("LSORBIT") or parameters.get("LNONCOLLINEAR"):
+        print("  ⚠  Spin-orbit / noncollinear calculations are not supported in this version.")
+    if parameters.get("LHFCALC"):
+        print("  ⚠  Hybrid functionals are not supported in this version. Use a semilocal")
+        print("     functional such as PBE, with scissor_shift or force_gap for the gap.")
+
+
+def skip_completed_pair_files(file_paths: Sequence[str]) -> List[str]:
+    """
+    Remove ``*_completed*.csv`` files from a list of pair tables.
+
+    ``calculate_auger_rates`` writes the pairs again, with their contributions, to
+    ``auger_<type>_pairs_<XX>_completed.csv``. A pattern such as
+    ``auger_eeh_pairs_27_*.csv`` also matches that file, and reading it together
+    with the original table would count every pair twice. Completed files are kept
+    only when nothing else is given.
+    """
+    paths = [str(p) for p in file_paths]
+    original = [p for p in paths if "_completed" not in os.path.basename(p)]
+    if original and len(original) < len(paths):
+        print(f"  Ignoring {len(paths) - len(original)} '_completed' pair file(s): same pairs as the original table.")
+        return original
+    return paths
 
 
 def read_csv(file_paths: Union[str, List[str]]) -> List[Dict]:
@@ -675,6 +714,14 @@ def _read_incar_float_setting(folder: str, key_name: str) -> Optional[float]:
     return None
 
 
+def _note_existing_wavecar(folder: str) -> None:
+    """Keep a WAVECAR that is already in an NSCF folder, and tell the user."""
+    path = os.path.join(folder, "WAVECAR")
+    if os.path.isfile(path) and os.path.getsize(path) > 0:
+        print(f"  ⚠  A WAVECAR already exists in {folder} and was kept.")
+        print("     If the k-points or settings changed, run VASP again to overwrite it.")
+
+
 def _row_has_location_columns(row: Dict, required_cols: Sequence[str]) -> bool:
     for col in required_cols:
         if col not in row:
@@ -755,7 +802,7 @@ def _create_nscf_inputs_continued(
     print(f"\n{'-'*80}")
     print("Continuing NSCF input generation from previous folders.")
     print(
-        "  Reminder: exact_kpoints_table should include both previous exact-kpoint "
+        "  Reminder: exact_kpoints_table should include both previous nscf-kpoints "
         "CSV files and newly generated CSV files."
     )
 
@@ -927,12 +974,6 @@ def _create_nscf_inputs_continued(
                 shutil.copyfile(src, dst)
             except FileNotFoundError:
                 print(f"  Warning: could not copy '{fname}' to folder {folder_num}")
-
-        wav = os.path.join(cur_folder, "WAVECAR")
-        try:
-            os.remove(wav)
-        except OSError:
-            pass
 
         incar_path = os.path.join(cur_folder, "INCAR")
         try:
@@ -1162,11 +1203,7 @@ def create_nscf_inputs(
             except FileNotFoundError:
                 print(f"  ⚠  Could not copy '{fname}' to folder {fi + 1}")
 
-        # Remove stale WAVECAR
-        try:
-            os.remove(cur_folder + "WAVECAR")
-        except OSError:
-            pass
+        _note_existing_wavecar(cur_folder)
 
         # Patch INCAR for NSCF mode
         incar_path = cur_folder + "INCAR"
@@ -1414,7 +1451,7 @@ def generate_adaptive_nscf_inputs(
     num_kpoints_per_file: Union[int, str] = "all",
     chgcar_path: Optional[str] = None,
     nscf_settings: Optional[Dict[str, Union[int, str]]] = None,
-    exact_kpoint_mode: bool = False,
+    nscf_kpoints_mode: bool = False,
     poscar_path: Optional[str] = None,
     kgrid: Optional[Union[int, str, Sequence[int]]] = None,
     match_tolerance: float = 0.05,
@@ -1425,9 +1462,9 @@ def generate_adaptive_nscf_inputs(
 
     The resulting NSCF folders, once computed by VASP, can be fed directly
     into ``AugerCalculator.parse_BS_data(folder_path=[...])`` together
-    with the original coarse folder. For nearest-kpoint workflows, the source
+    with the original coarse folder. For full-grid workflows, the source
     calculation should already contain the full BZ grid (typically
-    ``ISYM=-1``). For exact-kpoint workflows, set ``exact_kpoint_mode=True``
+    ``ISYM=-1``). For nscf-kpoints workflows, set ``nscf_kpoints_mode=True``
     to expand a symmetry-reduced source mesh to the full BZ before locating
     extrema.
 
@@ -1464,13 +1501,13 @@ def generate_adaptive_nscf_inputs(
     nscf_settings : dict or None
         INCAR overrides for NSCF mode.  Defaults to standard NSCF
         settings (ICHARG=11, ISYM=-1, LWAVE=True, etc.).
-    exact_kpoint_mode : bool
+    nscf_kpoints_mode : bool
         If ``True``, treat ``vasp_folder`` as a symmetry-reduced calculation
         and expand its irreducible k-points to the full BZ for the extrema
         search. This mode requires a regular VASP k-mesh and a POSCAR.
     poscar_path : str or None
         Structure file used for symmetry expansion when
-        ``exact_kpoint_mode=True``. Defaults to ``vasp_folder/POSCAR``.
+        ``nscf_kpoints_mode=True``. Defaults to ``vasp_folder/POSCAR``.
     kgrid : int, sequence of 3 ints, str, or None
         K-point mesh dimensions used for symmetry expansion. If ``None``,
         the mesh is inferred from the source KPOINTS read by ``vasprun.xml``.
@@ -1497,7 +1534,7 @@ def generate_adaptive_nscf_inputs(
     print(f"   Dense grid:     {dense_grid[0]}×{dense_grid[1]}×{dense_grid[2]}")
     print(f"   Radius (frac):  ±{radius_frac}")
     print(f"   # extrema:     {n_extrema}")
-    print(f"   Exact mode:    {exact_kpoint_mode}")
+    print(f"   Exact mode:    {nscf_kpoints_mode}")
     print(f"{'─'*80}")
 
     # ── Step 1: Read coarse band structure ───────────────────────────────
@@ -1537,14 +1574,14 @@ def generate_adaptive_nscf_inputs(
     data_for_extrema = data_shifted
     frac_coords = stored_frac_coords
 
-    if exact_kpoint_mode:
+    if nscf_kpoints_mode:
         poscar_for_expansion = poscar_path or f"{vasp_folder}/POSCAR"
         if kgrid is None:
             try:
                 resolved_kgrid = _normalise_kgrid(bs.kpoints.kpts[0])
             except Exception as exc:
                 raise ValueError(
-                    "exact_kpoint_mode=True requires a regular source k-grid. "
+                    "nscf_kpoints_mode=True requires a regular source k-grid. "
                     "Could not infer it from vasprun.xml/KPOINTS; pass kgrid "
                     "explicitly, for example kgrid=(6, 6, 6)."
                 ) from exc
@@ -1651,11 +1688,7 @@ def generate_adaptive_nscf_inputs(
         except FileNotFoundError:
             print(f"  ⚠  Could not copy CHGCAR from '{chgcar_path}' to folder {fi + 1}")
 
-        # Remove stale WAVECAR
-        try:
-            os.remove(f"{cur_folder}WAVECAR")
-        except OSError:
-            pass
+        _note_existing_wavecar(cur_folder)
 
         # Write / patch INCAR
         incar_src = f"{vasp_folder}/INCAR"

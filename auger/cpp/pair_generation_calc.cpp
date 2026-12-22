@@ -1,12 +1,12 @@
 // pair_generation_calc.cpp
 // =============================================================================
-// Standalone C++ calculator for Auger exact-kpoint and pair-table generation.
+// Standalone C++ calculator for Auger nscf-kpoints and pair-table generation.
 //
 // Input is the binary file produced by auger.cpp.prepare_pair_generation_input.
 // The numerical loops mirror auger.pairs.PairGenerator:
 //   - exact-kpoint table generation for Brute_Force and Max_Heap
-//   - nearest-kpoint pair generation for Brute_Force and Max_Heap
-//   - exact-kpoint pair-table construction from resolved exact-kpoint rows
+//   - full-grid pair generation for Brute_Force and Max_Heap
+//   - nscf-kpoints pair-table construction from resolved exact-kpoint rows
 //
 // Build:
 //   g++ -O3 -std=c++17 -o pair_generation_calc pair_generation_calc.cpp
@@ -981,7 +981,7 @@ void print_summary(const InputData& d) {
     std::cout << "Standalone C++ Auger pair generation\n";
     std::cout << "  task: " << (d.task == Task::ExactKpoints ? "exact_kpoints" : "pairs") << "\n";
     std::cout << "  auger_type: " << (d.auger_type == AugerType::EEH ? "eeh" : "ehh") << "\n";
-    std::cout << "  approach: " << (d.approach == Approach::NearestKpoint ? "nearest_kpoint" : "exact_kpoint") << "\n";
+    std::cout << "  approach: " << (d.approach == Approach::NearestKpoint ? "full_grid" : "nscf_kpoints") << "\n";
     std::cout << "  search_mode: " << (d.search_mode == SearchMode::BruteForce ? "Brute_Force" : "Max_Heap") << "\n";
     std::cout << "  desired_total: " << (d.desired_total < 0 ? std::string("all") : std::to_string(d.desired_total)) << "\n";
     std::cout << "  previous_count: " << d.previous_count << "\n";

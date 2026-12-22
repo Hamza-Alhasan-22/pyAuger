@@ -7,8 +7,6 @@ dist/
 build/
 .pytest-tmp/
 
-*.yml
-
 # Pytest
 .pytest_cache/
 
@@ -27,9 +25,6 @@ Thumbs.db
 .idea/
 .agents/
 
-# paper
-paper/
-
 # memory
 memory/
 
@@ -47,3 +42,15 @@ POTCAR
 TEST_SUITE_SUMMARY.md
 OUTCAR
 **/OUTCAR
+
+# Compiled C++ programs
+auger/cpp/matrix_element_calc
+auger/cpp/pair_generation_calc
+*.exe
+
+# Output of the tutorials and validation scripts
+tutorial-output/
+test-output/
+
+# paper (temporary):
+paper/

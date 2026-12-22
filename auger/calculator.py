@@ -158,7 +158,7 @@ class AugerCalculator:
         expand_first_folder_to_full_bz : bool
             If ``True``, expand the first folder's symmetry-reduced k-points
             to the full BZ before concatenating folders and before rewriting
-            adaptive-mode k-point weights. Use this for adaptive exact-kpoint
+            adaptive-mode k-point weights. Use this for adaptive nscf-kpoints
             parsing when the first folder is the main VASP calculation and it
             was not run with ``ISYM=-1``.
         expansion_poscar_path : str or None
@@ -193,6 +193,8 @@ class AugerCalculator:
         fp0 = folder_paths[0]
         bs = BSVasprun(f"{fp0}/vasprun.xml")
         vrun = Vasprun(f"{fp0}/vasprun.xml")
+
+        ut.warn_unsupported_settings(vrun.parameters)
 
         volume = bs.final_structure.volume  # Å³
 
@@ -648,7 +650,7 @@ class AugerCalculator:
         continue_from_files: Union[str, List[str]] = [],
     ) -> None:
         """
-        Generate the list of off-grid k-points required for the ``exact_kpoint``
+        Generate the list of k-points required for the ``nscf_kpoints``
         approach.  Must be called *before* running NSCF calculations.
 
         Parameters
@@ -741,7 +743,7 @@ class AugerCalculator:
         pairs = PairGenerator(
             auger_type,
             (
-                self, CB_window, VB_window, "exact_kpoint",
+                self, CB_window, VB_window, "nscf_kpoints",
                 search_mode, -1, "", poscar_path,
                 is_expanded_from_irreducible, True, vasp_folder_to_expand,
             ),
@@ -792,7 +794,7 @@ class AugerCalculator:
         VB_window: float,
         auger_type: str,
         *,
-        approach: str = "nearest_kpoint",
+        approach: str = "full_grid",
         search_mode: str = "Max_Heap",
         nscf_folders: Optional[Union[str, List[str]]] = None,
         num_top_pairs: Union[int, str] = "all",
@@ -810,10 +812,10 @@ class AugerCalculator:
         CB_window, VB_window : float
             Energy windows above CBM / below VBM (eV).
         auger_type : {'eeh', 'ehh'}
-        approach : {'nearest_kpoint', 'exact_kpoint'}
+        approach : {'full_grid', 'nscf_kpoints'}
         search_mode : {'Max_Heap', 'Brute_Force'}
         nscf_folders : str or list[str]
-            Required when *approach* = ``exact_kpoint``.
+            Required when *approach* = ``nscf_kpoints``.
         num_top_pairs : int or 'all'
         continue_from_files : str or list[str]
             Resume from a previous pairs CSV.
@@ -822,30 +824,30 @@ class AugerCalculator:
         table_name_suffix : str
             Appended to output file names.
         poscar_path : str or None
-            Path to the VASP POSCAR file.  When provided, the irreducible
-            k-points are expanded to the full BZ using crystal symmetry
-            before pair generation.  **Required** for ``exact_kpoint``.
+            Path to the VASP POSCAR file. Not needed here: symmetry expansion
+            is done in :meth:`create_exact_kpoint_list`.
         exact_kpoints_csv : str, list[str], or None
             Path(s) to the ``exact_kpoints_<type>_<XX>.csv`` file(s).
             Pass a list when the k-points are split across several CSVs.
-            If *None* and *approach* = ``exact_kpoint``, the path is
+            If *None* and *approach* = ``nscf_kpoints``, the path is
             auto-discovered from ``results_folder``.
 
         Returns
         -------
         PairGenerator
         """
+        approach = ut.current_approach_name(approach)
         self._validate_state("pairs", auger_type, approach, search_mode)
 
-        if approach == "exact_kpoint":
+        if approach == "nscf_kpoints":
             # if poscar_path is None:
             #     raise ValueError(
-            #         "poscar_path is required for the 'exact_kpoint' approach "
+            #         "poscar_path is required for the 'nscf_kpoints' approach "
             #         "(needed to expand irreducible k-points to the full BZ)."
             #     )
             if nscf_folders is None:
                 raise ValueError(
-                    "nscf_folders is required for the 'exact_kpoint' approach."
+                    "nscf_folders is required for the 'nscf_kpoints' approach."
                 )
 
         if isinstance(continue_from_files, str):
@@ -894,14 +896,23 @@ class AugerCalculator:
         self,
         file_paths: Union[str, List[str]],
     ) -> Tuple[List[Dict], str]:
-        """Read pairs from CSV file(s).  Returns ``(pairs_list, auger_type)``."""
+        """
+        Read pairs from CSV file(s).  Returns ``(pairs_list, auger_type)``.
+
+        ``*_completed.csv`` files are ignored when they are listed next to the
+        original pair tables, and repeated pairs are read only once.
+        """
         if isinstance(file_paths, str):
             file_paths = [file_paths]
+        file_paths = ut.skip_completed_pair_files(file_paths)
         for fp in file_paths:
             if not os.path.exists(fp):
                 raise FileNotFoundError(fp)
 
-        data = ut.read_csv(file_paths)
+        rows = ut.read_csv(file_paths)
+        data = list({row["pair_id"]: row for row in rows}.values())
+        if len(data) < len(rows):
+            print(f"  ⚠  {len(rows) - len(data):,} repeated pair(s) found and read only once.")
         auger_type = data[0]["pair_type"]
         self.auger_pairs_dicts[auger_type] = data
         self.is_auger_pairs_created[auger_type] = True
@@ -950,8 +961,8 @@ class AugerCalculator:
         Call this **after** pairs have been generated or read back from CSV,
         and **before** :meth:`calculate_matrix_elements`.
 
-        This is required to call when parsing multiple VASP folders in the 'expanded around CBM/VBM' mode AND approach = 'nearest_kpoint',
-        because 'exact_kpoint' approach generates its own NSCF WAVECARs.
+        This is required to call when parsing multiple VASP folders in the 'expanded around CBM/VBM' mode AND approach = 'full_grid',
+        because 'nscf_kpoints' approach generates its own NSCF WAVECARs.
 
         The mapping CSV is produced by
         :func:`utilities._create_kpoints_mapping` (called automatically
@@ -1027,8 +1038,8 @@ class AugerCalculator:
         ----------
         auger_type : {'eeh', 'ehh'}
         wavecar_files : str or list[str]
-            WAVECAR path(s).  For ``nearest_kpoint`` provide a single
-            SCF WAVECAR.  For ``exact_kpoint`` provide
+            WAVECAR path(s).  For ``full_grid`` provide a single
+            SCF WAVECAR.  For ``nscf_kpoints`` provide
             ``['NSCF_1/WAVECAR', 'NSCF_2/WAVECAR', ...]``.
         dielectric_constant : float, 3x3 array-like, or None
             Dielectric constant or Cartesian dielectric tensor used for the
@@ -1134,7 +1145,12 @@ class AugerCalculator:
             delta_fns[name] = ut.DELTA_FUNCTIONS[name]
 
         results = {d: {f: 0.0 for f in FWHM} for d in delta_function}
-        me_map = {m["pair_id"]: m for m in me_list}
+        me_map = {m["pair_id"]: m for m in me_list if m.get("error") is None}
+
+        n_missing = sum(1 for pair in pairs if pair["pair_id"] not in me_map)
+        print(f"  Pairs with a matrix element: {len(pairs) - n_missing:,} of {len(pairs):,}")
+        if n_missing:
+            print(f"  ⚠  PARTIAL SUM: {n_missing:,} pair(s) have no matrix element and are left out.")
 
         completed_pairs = []
         for pair in pairs:
@@ -1143,11 +1159,8 @@ class AugerCalculator:
                 continue
             M_ = me_map[pid]["|M|^2"]
             pair["|M|"] = np.sqrt(M_) # eV
-            try:
-                M_0_ = me_map[pid]["|M(G=0)|^2"]
-                pair["|M(G=0)|"] = np.sqrt(M_0_) # eV
-            except:
-                pass
+            if "|M(G=0)|^2" in me_map[pid]:
+                pair["|M(G=0)|"] = np.sqrt(me_map[pid]["|M(G=0)|^2"]) # eV
             M2 = M_ * eV**2  # J²
             E1, E2, E3, E4 = pair["E1"], pair["E2"], pair["E3"], pair["E4"]
             kw1, kw2, kw3, kw4 = pair["kw1"], pair["kw2"], pair["kw3"], pair["kw4"]
@@ -1200,7 +1213,7 @@ class AugerCalculator:
         if auger_type not in ("eeh", "ehh"):
             raise ValueError(f"auger_type must be 'eeh' or 'ehh', got '{auger_type}'")
         if approach and approach not in (
-            "nearest_kpoint", "exact_kpoint"
+            "full_grid", "nscf_kpoints"
         ):
             raise ValueError(f"Invalid approach: '{approach}'")
         if search_mode and search_mode not in ("Max_Heap", "Brute_Force"):

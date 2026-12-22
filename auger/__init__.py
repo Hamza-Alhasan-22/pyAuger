@@ -5,10 +5,6 @@ Ab-Initio Direct Auger Recombination Calculator
 A Python package for calculating direct Auger recombination coefficients
 (C_n and C_p) for semiconductors using first-principles data from VASP.
 
-Implements both a standard "Full Grid" approach and a novel "Active Space"
-strategy that pre-screens energy- and momentum-conserving scattering channels
-before performing expensive wavefunction calculations.
-
 Main classes
 ------------
 AugerCalculator : Orchestrates the complete Auger calculation workflow.
@@ -26,12 +22,19 @@ Quick start
 >>> calc.calculate_auger_rates(auger_type='eeh')
 """
 
-from .calculator import AugerCalculator
-from .pairs import PairGenerator, Pair
-from .matrix_elements import MatrixElements
-from . import utilities
+try:
+    from .calculator import AugerCalculator
+    from .pairs import PairGenerator, Pair
+    from .matrix_elements import MatrixElements
+    from . import utilities
+except ModuleNotFoundError as exc:
+    raise ModuleNotFoundError(
+        f"pyAuger needs the package '{exc.name}', which is not installed. "
+        "Install the requirements first: pip install -r requirements.txt",
+        name=exc.name,
+    ) from exc
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 __all__ = [
     "AugerCalculator",
     "PairGenerator",

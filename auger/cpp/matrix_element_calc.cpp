@@ -45,27 +45,10 @@
 
 using cd = std::complex<double>;
 
-struct Triple {
-    int x, y, z;
-    bool operator==(const Triple& o) const { return x == o.x && y == o.y && z == o.z; }
-};
-
-struct TripleHash {
-    std::size_t operator()(const Triple& k) const noexcept {
-        std::size_t h = std::hash<int>{}(k.x);
-        h ^= std::hash<int>{}(k.y) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
-        h ^= std::hash<int>{}(k.z) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
-        return h;
-    }
-};
-
-using GMap = std::unordered_map<Triple, cd, TripleHash>;
-
 struct WfcEntry {
     int nG = 0;
     std::vector<int> G;
     std::vector<cd> C;
-    GMap dict;
 };
 
 struct PairRecord {
@@ -334,24 +317,6 @@ static T read_val(std::ifstream& f) {
 // Physics kernels
 // -----------------------------------------------------------------------------
 
-static inline cd I_ab(int gx, int gy, int gz,
-                      const int* Ga, int Na,
-                      const GMap& da, const GMap& db)
-{
-    cd total(0.0, 0.0);
-    for (int i = 0; i < Na; ++i) {
-        const int a0 = Ga[3 * i];
-        const int a1 = Ga[3 * i + 1];
-        const int a2 = Ga[3 * i + 2];
-        auto ita = da.find({a0, a1, a2});
-        if (ita == da.end()) continue;
-        auto itb = db.find({a0 - gx, a1 - gy, a2 - gz});
-        if (itb == db.end()) continue;
-        total += std::conj(ita->second) * itb->second;
-    }
-    return total;
-}
-
 static inline double eps_penn(double q_mag, double a, double b, double c) {
     const double q_m = q_mag * 1e10;
     return 1.0 + 1.0 / (a + b * q_mag * q_mag + c * q_m * q_m * q_m * q_m);
@@ -394,27 +359,90 @@ static inline double W_directional(double qx, double qy, double qz, const Params
     return W_screened(q_mag, eps_q, P.inv_debye);
 }
 
-static std::vector<Triple> build_common_G(
-    const WfcEntry& w1, const WfcEntry& w2,
-    const WfcEntry& w3, const WfcEntry& w4)
+// Overlap I_ab(G) = sum_G1 conj(c_a(G1)) c_b(G1 - G) for every G at once.
+// I_ab is nonzero only at G = G1 - G2 (G1 of a, G2 of b), so the table covers
+// all such differences, including G-vectors outside the four G-vector sets.
+struct OverlapTable {
+    int lower[3]{}, shape[3]{};
+    std::vector<cd> value;
+    std::vector<char> present;
+
+    long index(int x, int y, int z) const {
+        x -= lower[0]; y -= lower[1]; z -= lower[2];
+        if (x < 0 || y < 0 || z < 0 || x >= shape[0] || y >= shape[1] || z >= shape[2]) return -1;
+        return (static_cast<long>(x) * shape[1] + y) * shape[2] + z;
+    }
+};
+
+static OverlapTable overlap_table(const WfcEntry& a, const WfcEntry& b)
 {
-    std::unordered_set<Triple, TripleHash> seen;
-    auto insert_all = [&](const WfcEntry& w) {
-        for (int i = 0; i < w.nG; ++i) {
-            seen.insert({w.G[3 * i], w.G[3 * i + 1], w.G[3 * i + 2]});
+    if (a.nG <= 0 || b.nG <= 0)
+        throw std::runtime_error("wavefunction has an empty G-vector table");
+    OverlapTable t;
+    for (int axis = 0; axis < 3; ++axis) {
+        int amin = a.G[axis], amax = amin, bmin = b.G[axis], bmax = bmin;
+        for (int i = 1; i < a.nG; ++i) {
+            amin = std::min(amin, a.G[3 * i + axis]);
+            amax = std::max(amax, a.G[3 * i + axis]);
         }
-    };
-    insert_all(w1);
-    insert_all(w2);
-    insert_all(w3);
-    insert_all(w4);
-    std::vector<Triple> out{seen.begin(), seen.end()};
-    std::sort(out.begin(), out.end(), [](const Triple& a, const Triple& b) {
-        if (a.x != b.x) return a.x < b.x;
-        if (a.y != b.y) return a.y < b.y;
-        return a.z < b.z;
-    });
-    return out;
+        for (int i = 1; i < b.nG; ++i) {
+            bmin = std::min(bmin, b.G[3 * i + axis]);
+            bmax = std::max(bmax, b.G[3 * i + axis]);
+        }
+        t.lower[axis] = amin - bmax;
+        t.shape[axis] = amax - bmin - t.lower[axis] + 1;
+    }
+    const std::size_t size = static_cast<std::size_t>(t.shape[0]) * t.shape[1] * t.shape[2];
+    t.value.assign(size, cd(0.0, 0.0));
+    t.present.assign(size, 0);
+    for (int j = 0; j < b.nG; ++j) {
+        const cd cb = b.C[static_cast<std::size_t>(j)];
+        for (int i = 0; i < a.nG; ++i) {
+            const long n = t.index(a.G[3 * i] - b.G[3 * j],
+                                   a.G[3 * i + 1] - b.G[3 * j + 1],
+                                   a.G[3 * i + 2] - b.G[3 * j + 2]);
+            t.value[static_cast<std::size_t>(n)] += std::conj(a.C[static_cast<std::size_t>(i)]) * cb;
+            t.present[static_cast<std::size_t>(n)] = 1;
+        }
+    }
+    return t;
+}
+
+static double screened_W(double qx, double qy, double qz, const Params& P) {
+    if (P.dielectric_mode == 1) return W_directional(qx, qy, qz, P);
+    const double q = std::sqrt(qx * qx + qy * qy + qz * qz);
+    return W_screened(q, eps_penn(q, P.a_fit, P.b_fit, P.c_fit), P.inv_debye);
+}
+
+// Sum of I_first(G) I_second(G' - G) W(k_a - k_b + G) over every G where both
+// overlaps are nonzero; G0_term receives the G = 0 term.
+static cd coulomb_sum(const OverlapTable& first, const OverlapTable& second,
+                      const int* Gp, const double* ka, const double* kb,
+                      const Params& P, cd& G0_term)
+{
+    const double* B = P.true_Bcell;
+    cd total(0.0, 0.0);
+    G0_term = cd(0.0, 0.0);
+    for (int ix = 0; ix < first.shape[0]; ++ix)
+        for (int iy = 0; iy < first.shape[1]; ++iy)
+            for (int iz = 0; iz < first.shape[2]; ++iz) {
+                const std::size_t n1 = (static_cast<std::size_t>(ix) * first.shape[1] + iy) * first.shape[2] + iz;
+                if (!first.present[n1]) continue;
+                const int gx = ix + first.lower[0];
+                const int gy = iy + first.lower[1];
+                const int gz = iz + first.lower[2];
+                const long n2 = second.index(Gp[0] - gx, Gp[1] - gy, Gp[2] - gz);
+                if (n2 < 0 || !second.present[static_cast<std::size_t>(n2)]) continue;
+                // Python uses np.dot(G, true_Bcell), i.e. row-vector times matrix.
+                const double qx = ka[0] - kb[0] + gx * B[0] + gy * B[3] + gz * B[6];
+                const double qy = ka[1] - kb[1] + gx * B[1] + gy * B[4] + gz * B[7];
+                const double qz = ka[2] - kb[2] + gx * B[2] + gy * B[5] + gz * B[8];
+                const cd term = first.value[n1] * second.value[static_cast<std::size_t>(n2)]
+                              * screened_W(qx, qy, qz, P);
+                total += term;
+                if (gx == 0 && gy == 0 && gz == 0) G0_term = term;
+            }
+    return total;
 }
 
 static PairResult compute_pair(
@@ -437,96 +465,22 @@ static PairResult compute_pair(
         const WfcEntry& w3 = wfcs[pr.wfc_idx[2]];
         const WfcEntry& w4 = wfcs[pr.wfc_idx[3]];
 
-        std::vector<Triple> common_G = build_common_G(w1, w2, w3, w4);
-        const double* B = P.true_Bcell;
-        const int Gpx = pr.G_prime[0];
-        const int Gpy = pr.G_prime[1];
-        const int Gpz = pr.G_prime[2];
-
-        cd Md_sum(0.0, 0.0);
-        cd Mx_sum(0.0, 0.0);
+        // Direct term:   sum_G I_34(G) I_12(G'-G) W(k3-k4+G)   (eeh)
+        //                sum_G I_21(G) I_34(G'-G) W(k2-k1+G)   (ehh)
+        // Exchange term: states 2 and 4 exchanged
         cd Md_G0(0.0, 0.0);
         cd Mx_G0(0.0, 0.0);
-
-        const int* G1p = w1.G.data();
-        const int* G2p = w2.G.data();
-        const int* G3p = w3.G.data();
-        const int N1 = w1.nG;
-        const int N2 = w2.nG;
-        const int N3 = w3.nG;
-
-        const GMap& d1 = w1.dict;
-        const GMap& d2 = w2.dict;
-        const GMap& d3 = w3.dict;
-        const GMap& d4 = w4.dict;
-
-        for (const Triple& g : common_G) {
-            const int gx = g.x;
-            const int gy = g.y;
-            const int gz = g.z;
-
-            // Python uses np.dot(G, true_Bcell), i.e. row-vector times matrix.
-            const double Gb0 = gx * B[0] + gy * B[3] + gz * B[6];
-            const double Gb1 = gx * B[1] + gy * B[4] + gz * B[7];
-            const double Gb2 = gx * B[2] + gy * B[5] + gz * B[8];
-
-            const int pgx = Gpx - gx;
-            const int pgy = Gpy - gy;
-            const int pgz = Gpz - gz;
-
-            cd i34, i12, i32, i14;
-            double qdx, qdy, qdz;
-            double qxx, qxy, qxz;
-
-            if (P.auger_type == 0) {
-                i34 = I_ab(gx, gy, gz, G3p, N3, d3, d4);
-                i12 = I_ab(pgx, pgy, pgz, G1p, N1, d1, d2);
-                i32 = I_ab(gx, gy, gz, G3p, N3, d3, d2);
-                i14 = I_ab(pgx, pgy, pgz, G1p, N1, d1, d4);
-                qdx = pr.k3[0] - pr.k4[0] + Gb0;
-                qdy = pr.k3[1] - pr.k4[1] + Gb1;
-                qdz = pr.k3[2] - pr.k4[2] + Gb2;
-                qxx = pr.k3[0] - pr.k2[0] + Gb0;
-                qxy = pr.k3[1] - pr.k2[1] + Gb1;
-                qxz = pr.k3[2] - pr.k2[2] + Gb2;
-            } else {
-                i34 = I_ab(gx, gy, gz, G2p, N2, d2, d1);
-                i12 = I_ab(pgx, pgy, pgz, G3p, N3, d3, d4);
-                i32 = I_ab(gx, gy, gz, G2p, N2, d2, d4);
-                i14 = I_ab(pgx, pgy, pgz, G3p, N3, d3, d1);
-                qdx = pr.k2[0] - pr.k1[0] + Gb0;
-                qdy = pr.k2[1] - pr.k1[1] + Gb1;
-                qdz = pr.k2[2] - pr.k1[2] + Gb2;
-                qxx = pr.k2[0] - pr.k4[0] + Gb0;
-                qxy = pr.k2[1] - pr.k4[1] + Gb1;
-                qxz = pr.k2[2] - pr.k4[2] + Gb2;
-            }
-
-            const double arg_d = std::sqrt(qdx * qdx + qdy * qdy + qdz * qdz);
-            const double arg_x = std::sqrt(qxx * qxx + qxy * qxy + qxz * qxz);
-
-            double Wd;
-            double Wx;
-            if (P.dielectric_mode == 1) {
-                Wd = W_directional(qdx, qdy, qdz, P);
-                Wx = W_directional(qxx, qxy, qxz, P);
-            } else {
-                const double eps_d = eps_penn(arg_d, P.a_fit, P.b_fit, P.c_fit);
-                const double eps_x = eps_penn(arg_x, P.a_fit, P.b_fit, P.c_fit);
-                Wd = W_screened(arg_d, eps_d, P.inv_debye);
-                Wx = W_screened(arg_x, eps_x, P.inv_debye);
-            }
-
-            const cd md_term = i34 * i12 * Wd;
-            const cd mx_term = i32 * i14 * Wx;
-
-            Md_sum += md_term;
-            Mx_sum += mx_term;
-
-            if (gx == 0 && gy == 0 && gz == 0) {
-                Md_G0 = md_term;
-                Mx_G0 = mx_term;
-            }
+        cd Md_sum, Mx_sum;
+        if (P.auger_type == 0) {
+            Md_sum = coulomb_sum(overlap_table(w3, w4), overlap_table(w1, w2),
+                                 pr.G_prime, pr.k3, pr.k4, P, Md_G0);
+            Mx_sum = coulomb_sum(overlap_table(w3, w2), overlap_table(w1, w4),
+                                 pr.G_prime, pr.k3, pr.k2, P, Mx_G0);
+        } else {
+            Md_sum = coulomb_sum(overlap_table(w2, w1), overlap_table(w3, w4),
+                                 pr.G_prime, pr.k2, pr.k1, P, Md_G0);
+            Mx_sum = coulomb_sum(overlap_table(w2, w4), overlap_table(w3, w1),
+                                 pr.G_prime, pr.k2, pr.k4, P, Mx_G0);
         }
 
         const double prefactor = (P.matrix_factor * P.matrix_factor)
@@ -641,13 +595,10 @@ static bool load_input(const std::string& path,
         }
 
         w.C.resize(static_cast<std::size_t>(w.nG));
-        w.dict.reserve(static_cast<std::size_t>(w.nG) * 2);
         for (int j = 0; j < w.nG; ++j) {
             w.C[static_cast<std::size_t>(j)] =
                 cd(interleaved[static_cast<std::size_t>(2 * j)],
                    interleaved[static_cast<std::size_t>(2 * j + 1)]);
-            w.dict[{w.G[3 * j], w.G[3 * j + 1], w.G[3 * j + 2]}] =
-                w.C[static_cast<std::size_t>(j)];
         }
 
         if ((i + 1) % 200 == 0 || (i + 1) == num_wfc) {

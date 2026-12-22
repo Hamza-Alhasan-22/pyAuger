@@ -31,3 +31,11 @@ ALPHA_PENN = 1.563
 # Unit-conversion helpers
 # ---------------------------------------------------------------------------
 CM_PER_ANGSTROM = 1e-8   # 1 Å = 1 × 10⁻⁸ cm
+
+# ---------------------------------------------------------------------------
+# Earlier names of the k-point approaches, still accepted in user scripts
+# ---------------------------------------------------------------------------
+APPROACH_ALIASES = {
+    "nearest_kpoint": "full_grid",
+    "exact_kpoint": "nscf_kpoints",
+}

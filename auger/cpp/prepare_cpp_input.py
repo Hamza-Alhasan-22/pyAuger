@@ -9,7 +9,7 @@ C++ executable reads.
 Usage (from your job script)::
 
     python -m auger.cpp.prepare_cpp_input \\
-        --results_folder  /path/to/results/exact_kpoint \\
+        --results_folder  /path/to/results/nscf_kpoints \\
         --wavecar_files   /path/to/VASP1/WAVECAR /path/to/NSCF_1/WAVECAR ... \\
         --pairs_csv       /path/to/auger_eeh_pairs_47.csv \\
         --auger_type      eeh \\
@@ -51,6 +51,7 @@ if _project_root not in sys.path:
 
 from auger import utilities as ut
 from auger.calculator import AugerCalculator
+from auger.matrix_elements import wavecar_k_vectors
 from auger.constants import ALPHA_PENN, EPSILON_0, HBAR, M_E, MATRIX_FACTOR, eV
 
 import vaspwfc as vwfc
@@ -302,17 +303,8 @@ def prepare(
         wfc3 = _get_or_load_wfc(k3_i, E3_i, wc_k3)
         wfc4 = _get_or_load_wfc(k4_i, E4_i, wc_k4)
 
-        # G_prime (Umklapp vector) — same logic as _calc_matrix_element
-        k1 = np.asarray(pd["k1"])
-        k2 = np.asarray(pd["k2"])
-        k3 = np.asarray(pd["k3"])
-        k4 = np.asarray(pd["k4"])
-
-        kx_mapped = pd.get("k2_mapped" if auger_type == "eeh" else "k4_mapped")
-        kx_mapped_frac = ut.to_fractional_coordinate(kx_mapped, true_Bcell)
-        kx_raw = k2 if auger_type == "eeh" else k4
-        kx_frac = ut.to_fractional_coordinate(kx_raw, true_Bcell)
-        G_prime = np.array([int(round(x)) for x in kx_frac - kx_mapped_frac])
+        # k-points as stored in the WAVECAR, and the umklapp vector between them
+        (k1, k2, k3, k4), G_prime = wavecar_k_vectors(pd, wfcs, true_Bcell, auger_type)
 
         pair_records.append({
             "pair_id": pd["pair_id"],

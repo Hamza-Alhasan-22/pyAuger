@@ -21,11 +21,11 @@ Generate exact-kpoint table input::
         --is_expanded_from_irreducible \\
         --output cpp_pair_input.bin
 
-Generate nearest-kpoint pair-table input::
+Generate full-grid pair-table input::
 
     python -m auger.cpp.prepare_pair_generation_input \\
         --task pairs \\
-        --approach nearest_kpoint \\
+        --approach full_grid \\
         --results_folder /path/to/results \\
         --auger_type eeh \\
         --CB_window 0.5 \\
@@ -64,7 +64,7 @@ VERSION = 1
 
 TASK_CODES = {"exact_kpoints": 0, "pairs": 1}
 AUGER_TYPE_CODES = {"eeh": 0, "ehh": 1}
-APPROACH_CODES = {"nearest_kpoint": 0, "exact_kpoint": 1}
+APPROACH_CODES = {"full_grid": 0, "nscf_kpoints": 1}
 SEARCH_MODE_CODES = {"Brute_Force": 0, "Max_Heap": 1}
 
 
@@ -145,7 +145,7 @@ def _write_exact_row(fh, row: dict, auger_type: str) -> None:
         int(row["k3_nscf_index"]),
         int(row["k4_nscf_index"]),
     ]
-    # Exact-kpoint pair tables store k*_index as NSCF-local indices, matching
+    # Nscf-kpoints pair tables store k*_index as NSCF-local indices, matching
     # PairGenerator._build_exact_kpoint_pairs and the WAVECAR mapping used later.
     k_indices = list(nscf_indices)
     fh.write(struct.pack("<4i", *e_indices))
@@ -265,7 +265,7 @@ def _build_exact_row_generator(
             calc,
             CB_window,
             VB_window,
-            "exact_kpoint",
+            "nscf_kpoints",
             search_mode,
             num_to_keep,
             "",
@@ -307,6 +307,7 @@ def prepare(
         raise ValueError(f"Unsupported task: {task}")
     if auger_type not in AUGER_TYPE_CODES:
         raise ValueError(f"Unsupported auger_type: {auger_type}")
+    approach = ut.current_approach_name(approach)
     if approach not in APPROACH_CODES:
         raise ValueError(f"Unsupported approach: {approach}")
     if search_mode not in SEARCH_MODE_CODES:
@@ -323,7 +324,7 @@ def prepare(
     exact_rows: list[dict] = []
 
     if task == "exact_kpoints":
-        approach = "exact_kpoint"
+        approach = "nscf_kpoints"
         skip_partial_ids = _collect_skip_ids(
             _as_path_list(continue_from_files),
             kind="exact_kpoints",
@@ -343,13 +344,13 @@ def prepare(
             is_expanded_from_irreducible=is_expanded_from_irreducible,
             vasp_folder_to_expand=vasp_folder_to_expand,
         )
-    elif approach == "exact_kpoint":
+    elif approach == "nscf_kpoints":
         nscf_folders = _as_path_list(nscf_folders)
         exact_kpoints_csv = _as_path_list(exact_kpoints_csv)
         if not nscf_folders:
-            raise ValueError("--nscf_folders is required for exact_kpoint pair generation")
+            raise ValueError("--nscf_folders is required for nscf_kpoints pair generation")
         if not exact_kpoints_csv:
-            raise ValueError("--exact_kpoints_csv is required for exact_kpoint pair generation")
+            raise ValueError("--exact_kpoints_csv is required for nscf_kpoints pair generation")
         skip_pair_ids = _collect_skip_ids(
             _as_path_list(continue_from_files),
             kind="pairs",
@@ -455,7 +456,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--output", required=True)
     parser.add_argument("--task", choices=sorted(TASK_CODES), required=True)
     parser.add_argument("--auger_type", choices=sorted(AUGER_TYPE_CODES), required=True)
-    parser.add_argument("--approach", choices=sorted(APPROACH_CODES), default="nearest_kpoint")
+    parser.add_argument("--approach", type=ut.current_approach_name, choices=sorted(APPROACH_CODES),
+                        default="full_grid")
     parser.add_argument("--search_mode", choices=sorted(SEARCH_MODE_CODES), default="Max_Heap")
     parser.add_argument("--CB_window", type=float, required=True)
     parser.add_argument("--VB_window", type=float, required=True)
